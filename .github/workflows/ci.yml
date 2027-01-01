@@ -45,6 +45,28 @@ jobs:
       - name: Instalar dependencias
         run: pnpm install --frozen-lockfile
 
+      # The starter intentionally has no real authorities. Seed one isolated,
+      # synthetic authority in the CI workspace so production validation can
+      # retain its active-authority invariant without changing template data.
+      - name: Preparar organismo sintético para CI
+        working-directory: .
+        run: |
+          cat > data/contracting-authorities.json <<'JSON'
+          {
+            "version": 1,
+            "contracting_authorities": [
+              {
+                "id": "ci-authority",
+                "placsp_id": "ci-placeholder",
+                "nif": "Q0000000C",
+                "name": "Organismo sintético de CI",
+                "scope": "Directa Municipal",
+                "historical_names": []
+              }
+            ]
+          }
+          JSON
+
       - name: Aplicar migraciones de base de datos
         run: pnpm run migrate-db
 
@@ -66,6 +88,10 @@ jobs:
 
       - name: Clasificar importes de adjudicación de la BD de CI
         run: pnpm run migrate-award-amount-type
+
+      # validate-db expects the FTS index created by the normal build pipeline.
+      - name: Construir índices derivados de la base de datos de CI
+        run: pnpm run optimize-db -- --skip-vacuum
 
       - name: Validar base de datos canónica
         run: pnpm run validate-db
