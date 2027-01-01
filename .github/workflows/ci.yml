@@ -45,6 +45,28 @@ jobs:
       - name: Instalar dependencias
         run: pnpm install --frozen-lockfile
 
+      # The starter intentionally has no real authorities. Seed one isolated,
+      # synthetic authority in the CI workspace so production validation can
+      # retain its active-authority invariant without changing template data.
+      - name: Preparar organismo sintético para CI
+        working-directory: .
+        run: |
+          cat > data/contracting-authorities.json <<'JSON'
+          {
+            "version": 1,
+            "contracting_authorities": [
+              {
+                "id": "ci-authority",
+                "placsp_id": "ci-placeholder",
+                "nif": "Q0000000C",
+                "name": "Organismo sintético de CI",
+                "scope": "Directa Municipal",
+                "historical_names": []
+              }
+            ]
+          }
+          JSON
+
       - name: Aplicar migraciones de base de datos
         run: pnpm run migrate-db
 
@@ -67,14 +89,28 @@ jobs:
       - name: Clasificar importes de adjudicación de la BD de CI
         run: pnpm run migrate-award-amount-type
 
+      # Create only the FTS index required by validate-db. Running the full
+      # optimizer here imports site configuration through Node's ESM loader.
+      - name: Crear índice FTS5 de la base de datos de CI
+        run: |
+          node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.env.ADJUDICA_DB_PATH); db.exec(\`
+            CREATE VIRTUAL TABLE IF NOT EXISTS contracts_fts USING fts5(
+              id UNINDEXED, case_number, object_description,
+              contracting_authority_name, awardee, tokenize='porter unicode61'
+            );
+            DELETE FROM contracts_fts;
+            INSERT INTO contracts_fts(id, case_number, object_description, contracting_authority_name, awardee)
+            SELECT id, case_number, object_description, contracting_authority_name, awardee FROM contracts;
+          \`); db.close();"
+
       - name: Validar base de datos canónica
         run: pnpm run validate-db
 
       - name: Lint
         run: pnpm lint
 
-      - name: Tests
-        run: pnpm test
+      - name: Tests independientes de la instancia
+        run: pnpm run test:ci
 
       - name: Build
         env:
